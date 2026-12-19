@@ -22,12 +22,57 @@
             />
           </svg>
           SubFlow</strong
-        ><button class="active" id="home">转换工作台</button
-        ><button id="manage">发布管理</button
+        ><button class="active" id="studio">工作流</button
+        ><button id="home">快速转换</button><button id="manage">发布管理</button
         ><button id="auth">管理员密钥</button>
       </nav>
     </header>
-    <main id="work">
+    <main id="editor">
+      <div class="bar">
+        <div>
+          <h1>工作流</h1>
+          <small>Worker 拉取订阅并定时更新，客户端只需订阅链接。</small>
+        </div>
+        <button id="restore">打开草稿</button><button id="save">保存草稿</button
+        ><button id="tryFlow">▷ 试运行</button
+        ><button id="sendFlow" class="primary">发布订阅链接</button>
+      </div>
+      <div class="bar tools">
+        <div id="tabs"></div>
+        <button id="newSheet">＋ 画布</button
+        ><button id="renameSheet">改名</button><span class="space"></span
+        ><small>当前输出</small
+        ><select id="sink"></select>
+      </div>
+      <div id="layout">
+        <aside id="palette"></aside>
+        <div id="stage">
+          <div id="plane">
+            <svg id="wires" width="1" height="1"></svg>
+            <div id="blocks"></div>
+          </div>
+          <div class="zoom">
+            <button id="minus">−</button><button id="fit">适应画布</button
+            ><button id="plus">＋</button>
+          </div>
+          <div id="tip">拖动节点移动 · 从右端圆点连至左端 · 点击连线删除</div>
+        </div>
+        <aside id="inspect"></aside>
+      </div>
+      <div id="resultLine" role="status">
+        选择订阅来源，填写 HTTPS 地址。可直接发布，无需先下载。
+      </div>
+      <div id="linkBox" hidden>
+        <input id="urlResult" readonly /><button id="copyResult">
+          复制订阅链接
+        </button>
+      </div>
+      <details id="previewFlow" hidden>
+        <summary>查看生成内容</summary>
+        <textarea id="flowText" rows="10" readonly></textarea>
+      </details>
+    </main>
+    <main id="work" hidden>
       <div class="title">
         <div>
           <h1>订阅转换</h1>
@@ -81,8 +126,8 @@
             </select>
           </div>
           <div class="row">
-            <button class="primary" id="run">运行转换</button
-            ><button id="publish">发布订阅</button>
+            <button id="run">试运行</button
+            ><button class="primary" id="publish">发布订阅链接</button>
           </div>
           <div id="stats">等待运行</div>
           <textarea
@@ -92,7 +137,7 @@
           ></textarea>
           <div class="row">
             <small id="count">0 个节点</small><button id="copy">复制</button
-            ><button id="download">下载</button>
+            ><button id="download">另存为文件</button>
           </div>
           <details>
             <summary>节点名称</summary>
@@ -104,7 +149,8 @@
     <main hidden id="releases">
       <h1>发布管理</h1>
       <p>
-        每次发布生成独立链接。加载后修改并发布会生成新链接。撤销后原链接立即失效。
+        复制链接到客户端即可。Worker 每 6
+        小时尝试更新远程来源，刷新失败时保留上次结果。撤销后链接失效。
       </p>
       <div id="list"></div>
     </main>

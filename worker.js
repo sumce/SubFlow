@@ -1,3 +1,4 @@
+import { executeFlow } from "./flow.js";
 import { check, run } from "./engine.js";
 const limit = 800000;
 async function body(response) {
@@ -119,6 +120,16 @@ async function remote(source, index, config, env) {
   }
 }
 async function compile(config, env) {
+  if (config.flow) {
+    const result = await executeFlow(config, (s, i) =>
+      /^https?:\/\/\S+$/i.test(s) ? remote(s, i, config, env) : s,
+    );
+    check(
+      new TextEncoder().encode(result.text).length <= limit,
+      "输出超过 800 KB",
+    );
+    return result;
+  }
   check(
     Array.isArray(config.sources) &&
       config.sources.length <= 12 &&
@@ -194,7 +205,46 @@ async function route(request, env) {
     return reply({ error: "管理员密钥不正确或未设置" }, 401);
   const input = JSON.parse(await body(request));
   if (pathname === "/api/preview") return reply(await compile(input, env));
+  if (pathname === "/api/draft" || pathname === "/api/save") {
+    await db
+      .prepare(
+        "CREATE TABLE IF NOT EXISTS drafts (id TEXT PRIMARY KEY, config TEXT)",
+      )
+      .run();
+    if (pathname === "/api/save") {
+      check(Array.isArray(input.flow?.nodes), "画布无效");
+      await db
+        .prepare(
+          "INSERT OR REPLACE INTO drafts(id,config) VALUES('workspace',?)",
+        )
+        .bind(JSON.stringify(input))
+        .run();
+      return reply({ ok: true });
+    }
+    const row = await db
+      .prepare("SELECT config FROM drafts WHERE id='workspace'")
+      .first();
+    return reply(row ? JSON.parse(row.config) : {});
+  }
   await table(db);
+  if (pathname === "/api/update") {
+    const { token, ...config } = input;
+    const { text } = await compile(config, env);
+    const result = await db
+      .prepare(
+        "UPDATE releases SET config=?,name=?,content=?,updated=?,failed=0 WHERE token=?",
+      )
+      .bind(
+        JSON.stringify(config),
+        String(config.name || "SubFlow").slice(0, 80),
+        text,
+        Date.now(),
+        token,
+      )
+      .run();
+    check(result.meta.changes, "原链接已撤销");
+    return reply({ token });
+  }
   if (pathname === "/api/publish") {
     const { text } = await compile(input, env),
       token = crypto.randomUUID();

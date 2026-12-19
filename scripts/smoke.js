@@ -40,6 +40,21 @@ try {
   assert.deepEqual(await api("load", { token }), config);
   await api("refresh", { token });
   assert.equal(await (await fetch(url)).text(), text);
+  const flow = {
+    nodes: [
+      { op: "source", id: "s", value: config.sources[0] },
+      { op: "prefix", id: "p", inputs: ["s"], value: "New" },
+      { op: "output", id: "o", inputs: ["p"], value: "uri" },
+    ],
+    output: "o",
+  };
+  await api("update", { token, name: "test", flow });
+  const updated = await (await fetch(url)).text();
+  assert.match(updated, /^trojan:.*#New/);
+  await api("refresh", { token });
+  assert.equal(await (await fetch(url)).text(), updated);
+  await api("update", { token, flow: { ...flow, output: "missing" } }, 400);
+  assert.equal(await (await fetch(url)).text(), updated);
 } finally {
   await api("delete", { token });
 }

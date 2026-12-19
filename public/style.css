@@ -321,3 +321,275 @@ label {
   background: var(--mint);
   color: var(--green);
 }
+[hidden] {
+  display: none !important;
+}
+nav,
+#editor {
+  max-width: 1640px;
+}
+#editor {
+  padding-top: 20px;
+}
+.bar,
+#tabs,
+.zoom,
+#linkBox,
+.portrow {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.bar > div:first-child:not(#tabs),
+.space,
+#urlResult {
+  flex: 1;
+}
+.bar .primary {
+  flex: none;
+}
+.tools {
+  margin: 16px 0 10px;
+}
+#layout {
+  display: grid;
+  grid-template-columns: 148px minmax(0, 1fr) 265px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  overflow: hidden;
+  background: var(--card);
+  min-height: 520px;
+  height: calc(100dvh - 320px);
+}
+aside {
+  overflow: auto;
+  padding: 15px;
+}
+#palette {
+  padding: 10px;
+}
+#palette button {
+  display: block;
+  text-align: left;
+  width: 100%;
+  border: none;
+  padding: 8px 10px;
+}
+#palette small {
+  display: block;
+  margin: 11px 10px 5px;
+}
+#palette button:before {
+  content: "＋";
+  color: var(--green);
+  margin-right: 7px;
+}
+#stage {
+  position: relative;
+  overflow: hidden;
+  background:
+    radial-gradient(#8aafa961 1px, transparent 1.2px) 0 0/18px 18px,
+    var(--bg);
+  border-inline: 1px solid var(--line);
+  touch-action: none;
+  cursor: grab;
+  user-select: none;
+}
+#plane,
+#wires,
+#blocks {
+  position: absolute;
+  left: 0;
+  top: 0;
+  transform-origin: 0 0;
+}
+#wires {
+  overflow: visible;
+}
+#wires path {
+  stroke: #659e94;
+  fill: none;
+  stroke-width: 3;
+  cursor: pointer;
+  pointer-events: stroke;
+}
+#wires path:hover {
+  stroke: #e46b4c;
+  stroke-width: 6;
+}
+.block {
+  position: absolute;
+  width: 172px;
+  height: 84px;
+  border: 1.5px solid var(--line);
+  background: var(--card);
+  border-radius: 13px;
+  padding: 13px 15px;
+  box-shadow: 0 3px 10px #15353c10;
+  touch-action: none;
+}
+.block.selected {
+  border-color: var(--green);
+  box-shadow: 0 0 0 3px #15957522;
+}
+.block strong {
+  font-size: 14px;
+  letter-spacing: 0;
+  margin: 0;
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.block small {
+  display: block;
+  margin-top: 8px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-size: 12px;
+}
+.block i {
+  font: 600 14px system-ui;
+  display: inline-grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  border-radius: 7px;
+  background: var(--mint);
+  color: var(--green);
+  margin-right: 7px;
+}
+.block[data-kind="source"] i {
+  background: #dfecff;
+  color: #2764bd;
+}
+.block[data-kind="output"] i {
+  background: #ede7ff;
+  color: #7445b7;
+}
+.block .port {
+  position: absolute;
+  top: 33px;
+  width: 16px;
+  height: 16px;
+  padding: 0;
+  border: 3px solid var(--card);
+  background: #409a89;
+  box-shadow: 0 0 0 1px #409a89;
+  border-radius: 50%;
+  cursor: crosshair;
+  touch-action: none;
+}
+.port:hover,
+.port.pending {
+  transform: scale(1.45);
+}
+.port.left {
+  left: -9px;
+}
+.port.right {
+  right: -9px;
+}
+.zoom,
+#tip {
+  position: absolute;
+  left: 14px;
+  bottom: 14px;
+}
+#tip {
+  bottom: auto;
+  top: 12px;
+  pointer-events: none;
+  background: var(--card);
+  padding: 6px 10px;
+  border-radius: 8px;
+  color: var(--soft);
+  font-size: 12px;
+  max-width: 94%;
+}
+#resultLine,
+#linkBox {
+  margin-top: 12px;
+  color: var(--green);
+  overflow-wrap: anywhere;
+}
+#inspect input,
+#inspect textarea,
+#inspect select,
+.linkField {
+  width: 100%;
+}
+.linkField {
+  margin-bottom: 12px;
+}
+#inspect label {
+  font-size: 13px;
+}
+#inspect button {
+  margin: 5px 5px 0 0;
+}
+#inspect h2 {
+  margin: 6px 0 18px;
+}
+#inspect .remove {
+  color: #ca644c;
+}
+#sink {
+  max-width: 215px;
+}
+@media (max-width: 1050px) {
+  #layout {
+    grid-template-columns: 1fr 240px;
+    height: auto;
+  }
+  #palette {
+    grid-column: 1/-1;
+    display: flex;
+    overflow: auto;
+  }
+  #palette button {
+    width: auto;
+  }
+  #palette small {
+    display: none;
+  }
+  #stage {
+    height: 520px;
+  }
+  #inspect {
+    max-height: 520px;
+  }
+}
+@media (max-width: 720px) {
+  #layout {
+    display: block;
+  }
+  #stage {
+    height: 380px;
+  }
+  #editor {
+    padding-inline: 10px;
+  }
+  .bar > div:first-child:not(#tabs) {
+    flex-basis: 100%;
+  }
+  #tip {
+    font-size: 10px;
+  }
+  #inspect {
+    max-height: none;
+  }
+  #auth {
+    margin-left: 0;
+  }
+  .tools {
+    gap: 4px;
+  }
+  #tabs {
+    overflow: auto;
+    flex-wrap: nowrap;
+    max-width: 100%;
+  }
+}

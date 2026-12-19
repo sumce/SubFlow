@@ -541,6 +541,9 @@ export function run(sources, steps = [], groups = [], target = "mihomo") {
       );
     }
   });
+  return render(transform(nodes, steps, reports), groups, target, reports);
+}
+export function transform(nodes, steps, reports) {
   check(nodes.length <= 3000, "最多 3000 个节点");
   for (const { op, value = "" } of steps) {
     if (op === "unique") {
@@ -565,7 +568,10 @@ export function run(sources, steps = [], groups = [], target = "mihomo") {
     } else throw new Error("未知处理步骤");
     reports.push(op + " · " + nodes.length);
   }
-  check(nodes.length, "没有可输出的节点");
+  return nodes;
+}
+export function render(nodes, groups, target, reports) {
+  check(nodes.length, "没有可输出的节点，请填写来源或检查过滤条件");
   const used = new Set(["DIRECT", "REJECT", "GLOBAL"]);
   for (const n of nodes) {
     const label = n.name;
