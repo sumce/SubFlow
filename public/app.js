@@ -1,3 +1,4 @@
+import { evaluate, matches } from "./rules.js";
 const $ = (id) => document.getElementById(id);
 const el = (tag, props = {}) =>
   Object.assign(document.createElement(tag), props);
@@ -76,7 +77,10 @@ async function api(action, data = {}) {
   });
   if (res.status === 401) key = "";
   const v = await res.json();
-  if (v.approvalHost && ["preview", "publish", "update"].includes(action)) {
+  if (
+    v.approvalHost &&
+    ["preview", "publish", "update", "discover"].includes(action)
+  ) {
     const host = v.approvalHost;
     if (
       data.trustedHosts.includes(host) ||
@@ -87,7 +91,7 @@ async function api(action, data = {}) {
       )
     )
       throw Error("未授权该域名，已停止获取");
-    (data.flow ? flowApproved : approved).add(host);
+    (data.desk ? deskHosts : data.flow ? flowApproved : approved).add(host);
     data.trustedHosts.push(host);
     return api(action, data);
   }
@@ -400,6 +404,7 @@ on("download", async () => {
   setTimeout(() => URL.revokeObjectURL(href), 1000);
 });
 function page(list) {
+  hideDesk();
   $("editor").hidden = true;
   $("studio").classList.remove("active");
   $("work").hidden = list;
@@ -436,6 +441,7 @@ async function manage() {
       button("复制链接", () => copy(location.origin + "/s/" + token)),
       button("加载", async () => {
         const cfg = await api("load", { token });
+        if (cfg.desk) return loadDesk(cfg, token);
         if (cfg.flow) return openFlow(cfg, token);
         load(cfg);
         page(false);
@@ -450,6 +456,10 @@ async function manage() {
       button("撤销", async () => {
         if (confirm("撤销此订阅并删除保存的配置？")) {
           await api("delete", { token });
+          if (token === deskToken) {
+            deskToken = null;
+            deskDirty();
+          }
           for (const [id, t] of links) if (t === token) links.delete(id);
           await manage();
         }
@@ -543,6 +553,7 @@ function dirty() {
     "有未运行的更改 · Worker 只处理连接到当前输出的节点";
 }
 function showStudio() {
+  hideDesk();
   $("work").hidden = $("releases").hidden = true;
   $("editor").hidden = false;
   $("home").classList.remove("active");
@@ -1104,4 +1115,788 @@ async function publishFlow(fresh = false) {
 on("sendFlow", () => publishFlow());
 on("copyResult", () => copy($("urlResult").value));
 window.addEventListener("resize", fit);
-showStudio();
+
+let desk = {
+  sources: [],
+  filters: [],
+  groups: [],
+  routes: [],
+  disabled: [],
+  defaultTo: "",
+};
+let deskHosts = new Set(),
+  deskToken = null,
+  items = [],
+  reports = [],
+  deskPage = 0,
+  deskName = "我的订阅",
+  busy = false;
+const dest = $("dest");
+for (const [id, name] of Object.entries(targets))
+  dest.add(new Option(name, id));
+function hideDesk() {
+  $("desk").hidden = true;
+  $("deskTab").classList.remove("active");
+}
+function showDesk() {
+  page(false);
+  $("work").hidden = true;
+  $("home").classList.remove("active");
+  $("desk").hidden = false;
+  $("deskTab").classList.add("active");
+  drawDesk();
+}
+on("deskTab", showDesk);
+function note(text, bad = false) {
+  $("fetchNote").textContent = text;
+  $("fetchNote").classList.toggle("bad", bad);
+}
+function deskDirty() {
+  $("deskLink").hidden = true;
+  $("publishDesk").textContent = deskToken ? "更新原订阅链接" : "发布订阅链接";
+}
+function deskConfig(data = desk) {
+  return structuredClone({
+    desk: data,
+    target: dest.value,
+    name: deskName,
+    trustedHosts: [...deskHosts],
+  });
+}
+function withBusy(fn) {
+  return async (...args) => {
+    if (busy) return;
+    busy = true;
+    const buttons = [
+      "addFeed",
+      "reloadDesk",
+      "publishDesk",
+      "checkDesk",
+      "demoDesk",
+      "importDesk",
+    ];
+    buttons.forEach((k) => ($(k).disabled = true));
+    try {
+      await fn(...args);
+    } catch (e) {
+      note(e.message, true);
+      toast(e.message);
+    } finally {
+      busy = false;
+      buttons.forEach((k) => ($(k).disabled = false));
+    }
+  };
+}
+async function retrieve(sources) {
+  if (!sources.length) return { items: [], reports: [] };
+  note("Worker 正在获取并识别节点…");
+  const data = deskConfig({ ...desk, sources });
+  return api("discover", data);
+}
+function applyData(sources, result) {
+  desk.sources = sources;
+  items = result.items;
+  reports = result.reports;
+  deskPage = 0;
+  $("place").value = "";
+  $("lookup").value = "";
+  const extra = reports.reduce((sum, r) => sum + r.count - r.added, 0);
+  note(
+    items.length
+      ? "已识别 " +
+          items.length +
+          " 个节点，自动去重 " +
+          extra +
+          " 个。地区按名称推断。"
+      : "粘贴地址即可获取节点。",
+  );
+  deskDirty();
+  drawDesk();
+}
+const addInput = withBusy(async () => {
+  const raw = $("paste").value.trim();
+  if (!raw) return;
+  const lines = raw
+    .split(/\r?\n/)
+    .map((s) => s.trim())
+    .filter(Boolean);
+  const batch = lines.every((s) => /^https?:\/\/\S+$/i.test(s)) ? lines : [raw];
+  const sources = [...desk.sources];
+  for (const value of batch) {
+    if (sources.some((s) => s.value === value)) continue;
+    let name = "手动节点 " + (sources.length + 1);
+    if (/^https?:\/\//i.test(value)) {
+      try {
+        name = new URL(value).hostname;
+      } catch {
+        throw Error("订阅地址格式错误");
+      }
+    }
+    sources.push({ id: uid(), name, value });
+  }
+  if (sources.length === desk.sources.length) throw Error("此来源已经添加");
+  const result = await retrieve(sources);
+  applyData(sources, result);
+  if ($("paste").value.trim() === raw) $("paste").value = "";
+});
+$("paste").onpaste = () => setTimeout(addInput, 0);
+$("paste").onkeydown = (e) => {
+  if (e.key === "Enter" && !e.shiftKey) {
+    e.preventDefault();
+    addInput();
+  }
+};
+on("addFeed", addInput);
+on(
+  "reloadDesk",
+  withBusy(async () => applyData(desk.sources, await retrieve(desk.sources))),
+);
+on(
+  "demoDesk",
+  withBusy(async () => {
+    const sample = [
+      "香港 HK 01",
+      "香港 HK 02",
+      "东京 JP",
+      "新加坡 SG",
+      "美国 US",
+      "剩余流量 20GB",
+    ]
+      .map(
+        (s, i) =>
+          "trojan://demo@demo" +
+          i +
+          ".example.org:443#" +
+          encodeURIComponent(s),
+      )
+      .join("\n");
+    if (
+      desk.sources.length &&
+      !confirm("示例会替换当前编辑内容，不影响已发布的订阅。继续吗？")
+    )
+      return;
+    const sources = [{ id: uid(), value: sample, name: "示例节点 · 仅供体验" }];
+    const result = await retrieve(sources);
+    desk = {
+      sources,
+      disabled: [],
+      groups: [],
+      routes: [],
+      filters: [],
+      defaultTo: "",
+    };
+    deskHosts.clear();
+    deskToken = null;
+    deskName = "示例订阅";
+    applyData(sources, result);
+  }),
+);
+async function loadDesk(cfg, token) {
+  desk = cfg.desk;
+  deskName = cfg.name;
+  deskToken = token;
+  deskHosts = new Set(cfg.trustedHosts || []);
+  dest.value = cfg.target;
+  items = [];
+  reports = [];
+  showDesk();
+  deskDirty();
+  await withBusy(async () =>
+    applyData(desk.sources, await retrieve(desk.sources)),
+  )();
+}
+function options(list) {
+  return Object.fromEntries([...new Set(list)].map((t) => [t, t]));
+}
+function choices(active) {
+  const result = { DIRECT: "直连 DIRECT", REJECT: "拒绝 REJECT" };
+  for (const g of desk.groups) result[g.id] = "组 · " + g.name;
+  for (const n of active) result[n.id] = n.name;
+  return result;
+}
+function infoRow(title, detail, ...buttons) {
+  const row = el("div", { className: "ruleRow" }),
+    body = el("div", { textContent: title });
+  body.append(el("small", { textContent: detail }));
+  row.append(body, ...buttons);
+  return row;
+}
+function mutate() {
+  deskDirty();
+  drawDesk();
+}
+function drawDesk() {
+  const feeds = $("feeds");
+  feeds.replaceChildren();
+  desk.sources.forEach((s, i) => {
+    const r = reports[i];
+    feeds.append(
+      infoRow(
+        s.name,
+        r ? r.kind + " · " + r.count + " 个节点" : "等待刷新",
+        button(
+          "编辑",
+          withBusy(async () => {
+            const remote = /^https?:\/\/\S+$/i.test(s.value);
+            const change = await ask("编辑订阅来源", [
+              ["来源名称", "text", s.name],
+              ...(remote ? [["订阅地址", "password", s.value]] : []),
+            ]);
+            if (!change) return;
+            if (remote && s.value !== change[1]) {
+              const sources = desk.sources.map((x) =>
+                x === s
+                  ? { ...s, name: change[0], value: change[1].trim() }
+                  : x,
+              );
+              return applyData(sources, await retrieve(sources));
+            }
+            s.name = change[0];
+            mutate();
+          }),
+        ),
+        button(
+          "移除",
+          withBusy(async () => {
+            const sources = desk.sources.filter((x) => x !== s);
+            applyData(sources, await retrieve(sources));
+          }),
+        ),
+      ),
+    );
+  });
+  const place = $("place"),
+    old = place.value;
+  place.replaceChildren(
+    new Option("全部地区", ""),
+    ...[...new Set(items.map((n) => n.region))].map((v) => new Option(v, v)),
+  );
+  place.value = [...place.options].some((o) => o.value === old) ? old : "";
+  const { active, hits, groups } = evaluate(items, desk);
+  const to = choices(active);
+  $("nodeTotal").textContent = active.length + " / " + items.length + " 个保留";
+  $("deskTitle").textContent = deskName;
+  const by = {
+    name: "名称包含",
+    type: "协议",
+    region: "地区",
+    source: "来源",
+    ids: "手动勾选",
+    all: "所有节点",
+  };
+  const describe = (r) =>
+    by[r.by] +
+    " " +
+    (r.by === "source"
+      ? desk.sources.find((s) => s.id === r.term)?.name || "来源已移除"
+      : r.term || "");
+  function rows(id, key, empty, render) {
+    const list = desk[key],
+      box = $(id);
+    box.replaceChildren();
+    if (!list.length)
+      box.append(el("div", { className: "blank", textContent: empty }));
+    list.forEach((r, i) => {
+      const [name, detail] = render(r, i);
+      box.append(
+        infoRow(
+          name,
+          detail,
+          ...(i
+            ? [
+                button("↑", () => {
+                  [list[i - 1], list[i]] = [list[i], list[i - 1]];
+                  mutate();
+                }),
+              ]
+            : []),
+          button("编辑", () => build(key, i)),
+          button("×", () => {
+            if (
+              key === "groups" &&
+              (desk.defaultTo === r.id ||
+                desk.routes.some((route) => route.to === r.id))
+            )
+              return toast("请先更改使用此组的分流目标");
+            list.splice(i, 1);
+            mutate();
+          }),
+        ),
+      );
+    });
+  }
+  rows(
+    "filters",
+    "filters",
+    "默认保留所有节点。可按地区、名称、来源或协议筛选。",
+    (r, i) => [
+      (r.action === "include" ? "只保留 · " : "排除 · ") + describe(r),
+      "此步移除 " + hits[i] + " 个",
+    ],
+  );
+  rows(
+    "groupList",
+    "groups",
+    "选择一批节点，设置自动测速、故障转移或代理链。",
+    (r, i) => [
+      r.name + " · " + policies[r.type],
+      describe(r) + " · " + groups[i].members.length + " 个节点",
+    ],
+  );
+  rows(
+    "routeList",
+    "routes",
+    "例如让 example.com 和它的子域名走香港节点。",
+    (r) => [
+      routeKinds[r.kind] + " · " + r.value,
+      "→ " + (to[r.to] || "目标失效，请编辑"),
+    ],
+  );
+  const fallback = $("fallbackDesk");
+  fallback.replaceChildren(new Option("客户端手选节点", ""));
+  for (const [id, name] of Object.entries(to))
+    fallback.add(new Option(name, id));
+  if (desk.defaultTo && !to[desk.defaultTo])
+    fallback.add(new Option("目标失效，请重新选择", desk.defaultTo));
+  fallback.value = desk.defaultTo;
+  showNodes();
+}
+$("fallbackDesk").onchange = () => {
+  desk.defaultTo = $("fallbackDesk").value;
+  mutate();
+};
+dest.onchange = deskDirty;
+function showNodes() {
+  const enabled = new Set(evaluate(items, desk).active.map((n) => n.id));
+  const search = $("lookup").value.toLowerCase().trim(),
+    area = $("place").value;
+  const visible = items.filter(
+    (n) =>
+      (!area || area === n.region) &&
+      [n.name, n.type, n.region].join(" ").toLowerCase().includes(search),
+  );
+  const pool = $("pool");
+  pool.replaceChildren();
+  if (!visible.length)
+    pool.append(
+      el("div", {
+        className: "blank",
+        textContent: items.length
+          ? "没有符合搜索条件的节点"
+          : "添加订阅后，在这里查看节点并勾选要保留的线路。",
+      }),
+    );
+  deskPage = Math.min(
+    deskPage,
+    Math.max(0, Math.ceil(visible.length / 10) - 1),
+  );
+  for (const n of visible.slice(deskPage * 10, deskPage * 10 + 10)) {
+    const filtered = !enabled.has(n.id) && !desk.disabled.includes(n.id);
+    const check = el("input", {
+      type: "checkbox",
+      checked: enabled.has(n.id),
+      disabled: filtered,
+    });
+    check.onchange = () => {
+      desk.disabled = check.checked
+        ? desk.disabled.filter((v) => v !== n.id)
+        : [...desk.disabled, n.id];
+      mutate();
+    };
+    const row = el("label", {
+      className: "nodeRow" + (check.checked ? "" : " off"),
+    });
+    const body = el("div", { textContent: n.name });
+    body.append(
+      el("small", {
+        textContent: desk.sources.find((s) => s.id === n.source)?.name,
+      }),
+    );
+    row.append(
+      check,
+      body,
+      el("span", { textContent: n.region }),
+      el("em", { textContent: n.type.toUpperCase() }),
+      el("small", {
+        textContent: filtered ? "规则排除" : check.checked ? "保留" : "已禁用",
+      }),
+    );
+    pool.append(row);
+  }
+  $("pages").replaceChildren();
+  if (visible.length > 10) {
+    const prev = button("上一页", () => {
+        deskPage--;
+        showNodes();
+      }),
+      next = button("下一页", () => {
+        deskPage++;
+        showNodes();
+      });
+    prev.disabled = !deskPage;
+    next.disabled = (deskPage + 1) * 10 >= visible.length;
+    $("pages").append(
+      prev,
+      deskPage + 1 + " / " + Math.ceil(visible.length / 10),
+      next,
+    );
+  }
+}
+$("lookup").oninput = $("place").onchange = () => {
+  deskPage = 0;
+  showNodes();
+};
+on("enableAll", () => {
+  desk.disabled = [];
+  mutate();
+  if (desk.filters.length) toast("已解除手动禁用，筛选规则仍生效");
+});
+const routeKinds = {
+  "DOMAIN-SUFFIX": "域名及子域名",
+  DOMAIN: "完整域名",
+  "DOMAIN-KEYWORD": "域名含关键词",
+};
+function build(key, index = -1, preset = {}) {
+  const current = desk[key][index] || preset;
+  const fields = $("buildFields"),
+    hits = $("hits");
+  fields.replaceChildren();
+  hits.replaceChildren();
+  $("buildTitle").textContent = {
+    filters: "筛选节点",
+    groups: "创建策略组",
+    routes: "域名分流规则",
+  }[key];
+  const group = key === "groups",
+    route = key === "routes";
+  const available = evaluate(items, desk).active;
+  function field(label, input) {
+    const wrap = el("label", { textContent: label });
+    wrap.append(input);
+    fields.append(wrap);
+    return input;
+  }
+  const text = (value = "", placeholder = "") =>
+    el("input", { value, required: true, placeholder });
+  let action,
+    name,
+    kind,
+    value,
+    to,
+    by,
+    term,
+    type,
+    ids = [...(current.ids || [])];
+  if (route) {
+    kind = field(
+      "匹配方式",
+      select(routeKinds, current.kind || "DOMAIN-SUFFIX"),
+    );
+    value = field("域名或关键词", text(current.value, "例如 example.com"));
+    to = field(
+      "走哪条线路",
+      select(choices(available), current.to || desk.groups[0]?.id || "DIRECT"),
+    );
+    to.required = true;
+    const describe = () => {
+      hits.textContent =
+        (value.value || "example.com") +
+        (kind.value === "DOMAIN-SUFFIX" ? " 及其子域名" : "") +
+        " → " +
+        (to.selectedOptions[0]?.textContent || "请选择目标");
+    };
+    value.oninput = kind.onchange = to.onchange = describe;
+    describe();
+  } else {
+    const choicesBy = {
+      region: "地区为",
+      name: "名称包含",
+      type: "协议为",
+      source: "订阅来源为",
+    };
+    if (group) {
+      name = field("组名", text(current.name, "例如 香港自动选择"));
+      type = field("策略", select(policies, current.type || "url-test"));
+      choicesBy.all = "全部保留节点";
+      choicesBy.ids = "手动勾选节点";
+    } else
+      action = field(
+        "操作",
+        select(
+          { exclude: "排除", include: "只保留" },
+          current.action || "exclude",
+        ),
+      );
+    by = field(
+      "选择条件",
+      select(choicesBy, current.by || (group ? "all" : "name")),
+    );
+    const holder = el("div");
+    fields.append(holder);
+    const refresh = () => {
+      if (by.value === "ids") {
+        hits.replaceChildren();
+        const filter = term.value.trim().toLowerCase();
+        const ordered = ids
+          .map(
+            (id) =>
+              available.find((n) => n.id === id) || {
+                id,
+                name: "已失效，请取消勾选",
+              },
+          )
+          .concat(available.filter((n) => !ids.includes(n.id)));
+        for (const n of ordered.filter((n) =>
+          n.name.toLowerCase().includes(filter),
+        )) {
+          const row = el("label", { className: "member" }),
+            check = el("input", {
+              type: "checkbox",
+              checked: ids.includes(n.id),
+            });
+          check.onchange = () => {
+            ids = check.checked
+              ? [...ids, n.id]
+              : ids.filter((id) => id !== n.id);
+            refresh();
+          };
+          row.append(
+            check,
+            el("span", {
+              textContent:
+                (check.checked ? ids.indexOf(n.id) + 1 + ". " : "") + n.name,
+            }),
+          );
+          hits.append(row);
+        }
+        if (!hits.children.length) hits.textContent = "暂无可选节点";
+        return;
+      }
+      const candidates = group
+        ? available
+        : evaluate(items, {
+            ...desk,
+            groups: [],
+            filters: desk.filters.slice(
+              0,
+              index < 0 ? desk.filters.length : index,
+            ),
+          }).active;
+      const found = candidates.filter((n) =>
+        matches(n, { by: by.value, term: term.value }),
+      );
+      hits.textContent =
+        "匹配 " +
+        found.length +
+        " / " +
+        candidates.length +
+        " 个 · " +
+        found
+          .slice(0, 6)
+          .map((n) => n.name)
+          .join("、");
+    };
+    function condition() {
+      holder.replaceChildren();
+      const list = {
+        region: options(items.map((n) => n.region)),
+        type: options(items.map((n) => n.type)),
+        source: Object.fromEntries(desk.sources.map((s) => [s.id, s.name])),
+      }[by.value];
+      const original = current.by === by.value ? current.term || "" : "";
+      term = list
+        ? select(list, original || Object.keys(list)[0])
+        : text(
+            original,
+            by.value === "ids"
+              ? "搜索节点，按勾选顺序排列"
+              : "多个关键词用逗号分开",
+          );
+      term.required = !["all", "ids"].includes(by.value);
+      if (by.value !== "all") holder.append(term);
+      term.oninput = refresh;
+      if (by.value === "ids")
+        holder.append(
+          el("p", {
+            textContent:
+              "按勾选顺序排列。代理链从入口到出口，至少选择两个节点。",
+          }),
+        );
+      refresh();
+    }
+    by.onchange = condition;
+    if (group) {
+      type.onchange = () => {
+        by.disabled = type.value === "chain";
+        if (by.disabled) {
+          by.value = "ids";
+          condition();
+        }
+      };
+      type.onchange();
+    }
+    condition();
+  }
+  $("builderForm").onsubmit = (e) => {
+    e.preventDefault();
+    const id = current.id || uid();
+    let r;
+    if (route) {
+      const v = value.value.trim();
+      if (!v || /[\s,*\/:?#]/.test(v)) {
+        hits.textContent = "请只填域名或关键词，例如 example.com";
+        return;
+      }
+      r = { id, kind: kind.value, value: v, to: to.value };
+    } else {
+      r = {
+        id,
+        by: by.value,
+        term: ["ids", "all"].includes(by.value) ? "" : term.value.trim(),
+      };
+      if (group) {
+        Object.assign(r, {
+          type: type.value,
+          name: name.value.trim(),
+          ids: by.value === "ids" ? ids : [],
+        });
+        if (
+          !r.name ||
+          desk.groups.some((g) => g.name === r.name && g.id !== id) ||
+          !available.some((n) => matches(n, r)) ||
+          (r.type === "chain" && ids.length < 2)
+        ) {
+          hits.textContent =
+            "请使用唯一组名并选择有效成员，代理链至少两个节点。";
+          return;
+        }
+      } else r.action = action.value;
+    }
+    if (index < 0) desk[key].push(r);
+    else desk[key][index] = r;
+    if (group || route) dest.value = "mihomo";
+    $("builder").close();
+    mutate();
+  };
+  $("builder").showModal();
+}
+on("cancelBuild", () => $("builder").close());
+on("newFilter", () => build("filters"));
+on("newGroup", () => build("groups"));
+on("newRoute", () => build("routes"));
+on("chainDesk", () =>
+  build("groups", -1, { name: "代理链", type: "chain", by: "ids" }),
+);
+on("fast", () =>
+  build("groups", -1, { name: "自动选择", by: "all", type: "url-test" }),
+);
+on("noise", () => {
+  desk.filters.push({
+    id: uid(),
+    by: "name",
+    term: "流量,到期,过期,剩余,套餐,重置",
+    action: "exclude",
+  });
+  mutate();
+});
+on("hk", () => {
+  desk.filters.push({
+    id: uid(),
+    by: "region",
+    term: "香港",
+    action: "include",
+  });
+  mutate();
+});
+on("closeContents", () => $("contents").close());
+async function deskRun(publish) {
+  if (!items.length) throw Error("请先添加订阅来源");
+  if ($("paste").value.trim())
+    throw Error("输入框还有未添加的内容，请先添加或清空");
+  if (!evaluate(items, desk).active.length)
+    throw Error("没有保留的节点，请调整筛选条件");
+  if (
+    dest.value !== "mihomo" &&
+    (desk.groups.length || desk.routes.length || desk.defaultTo)
+  )
+    throw Error("策略组和分流规则需要选择 Mihomo 格式");
+  if (publish) {
+    const answer = await ask(deskToken ? "更新原订阅链接" : "发布订阅链接", [
+      ["订阅名称", "text", deskName],
+    ]);
+    if (!answer) return;
+    deskName = answer[0];
+  }
+  const data = deskConfig();
+  if (publish && deskToken) data.token = deskToken;
+  note("Worker 正在生成配置…");
+  const result = await api(
+    !publish ? "preview" : deskToken ? "update" : "publish",
+    data,
+  );
+  if (!publish) {
+    $("deskText").value = result.text;
+    $("contents").showModal();
+    note("生成成功，共 " + result.labels.length + " 个节点");
+    return;
+  }
+  deskToken = result.token;
+  deskDirty();
+  $("deskUrl").value = location.origin + "/s/" + deskToken;
+  $("deskLink").hidden = false;
+  $("deskTitle").textContent = deskName;
+  note("已发布，把链接添加到客户端即可。Worker 每 6 小时尝试刷新。");
+}
+on(
+  "publishDesk",
+  withBusy(() => deskRun(true)),
+);
+on(
+  "checkDesk",
+  withBusy(() => deskRun(false)),
+);
+on("copyDesk", () => copy($("deskUrl").value));
+showDesk();
+
+on(
+  "importDesk",
+  withBusy(async () => {
+    const entries = await api("list");
+    if (!entries.length) return toast("还没有发布记录，请直接粘贴地址");
+    const options = entries.map((e, i) => i + 1 + " · " + e.name);
+    const choice = await ask("只导入来源，保留当前规则", [
+      ["选择已发布的订阅", options],
+    ]);
+    if (!choice) return;
+    const cfg = await api("load", {
+      token: entries[options.indexOf(choice[0])].token,
+    });
+    const sources = [...desk.sources];
+    function append(value, name) {
+      if (value?.trim() && !sources.some((s) => s.value === value))
+        sources.push({
+          id: uid(),
+          name: name || "来源 " + (sources.length + 1),
+          value,
+        });
+    }
+    if (cfg.flow) {
+      const seen = new Set();
+      function visit(id) {
+        if (seen.has(id)) return;
+        seen.add(id);
+        const n = cfg.flow.nodes.find((v) => v.id === id);
+        if (!n) return;
+        if (n.op === "source") append(n.value, n.name);
+        else if (n.op === "ref") visit(n.value);
+        else for (const parent of n.inputs || []) visit(parent);
+      }
+      visit(cfg.flow.output);
+    } else if (cfg.desk)
+      cfg.desk.sources.forEach((s) => append(s.value, s.name));
+    else cfg.sources.forEach((s) => append(s));
+    if (sources.length === desk.sources.length)
+      return toast("没有新的订阅来源");
+    applyData(sources, await retrieve(sources));
+  }),
+);

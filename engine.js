@@ -570,7 +570,14 @@ export function transform(nodes, steps, reports) {
   }
   return nodes;
 }
-export function render(nodes, groups, target, reports) {
+export function render(
+  nodes,
+  groups,
+  target,
+  reports,
+  routes = [],
+  defaultTo = null,
+) {
   check(nodes.length, "没有可输出的节点，请填写来源或检查过滤条件");
   const used = new Set(["DIRECT", "REJECT", "GLOBAL"]);
   for (const n of nodes) {
@@ -588,16 +595,26 @@ export function render(nodes, groups, target, reports) {
   const policies = topology(nodes, groups, target);
   let text;
   if (target === "mihomo") {
-    if (!groups.length) {
+    if (!groups.length || defaultTo === "") {
+      for (const n of nodes) used.add(n.name);
+      for (const g of groups) used.add(g.name);
       let name = "SubFlow";
       while (used.has(name)) name += "+";
-      policies.push({ name, type: "select", proxies: labels });
+      if (defaultTo === "") defaultTo = name;
+      policies.push({
+        name,
+        type: "select",
+        proxies: [...labels, ...groups.map((g) => g.name)],
+      });
     }
     text = stringify(
       {
         proxies: nodes,
         "proxy-groups": policies,
-        rules: ["MATCH," + (groups.at(-1)?.name || policies[0].name)],
+        rules: [
+          ...routes,
+          "MATCH," + (defaultTo || groups.at(-1)?.name || policies[0].name),
+        ],
       },
       { lineWidth: 0 },
     );

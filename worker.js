@@ -1,3 +1,4 @@
+import { buildDesk } from "./desk.js";
 import { executeFlow } from "./flow.js";
 import { check, run } from "./engine.js";
 const limit = 800000;
@@ -119,7 +120,12 @@ async function remote(source, index, config, env) {
     );
   }
 }
-async function compile(config, env) {
+async function compile(config, env, inspect = false) {
+  if (config.desk) {
+    config.sources = config.desk.sources.map((s) => s.value);
+    config.steps = [];
+    config.groups = [];
+  }
   if (config.flow) {
     const result = await executeFlow(config, (s, i) =>
       /^https?:\/\/\S+$/i.test(s) ? remote(s, i, config, env) : s,
@@ -145,7 +151,15 @@ async function compile(config, env) {
     } else sources.push(s);
     check(sources.reduce((a, b) => a + b.length, 0) <= limit, "总内容过大");
   }
-  const result = run(sources, config.steps, config.groups, config.target);
+  if (config.desk) {
+    delete config.sources;
+    delete config.steps;
+    delete config.groups;
+  }
+  const result = config.desk
+    ? await buildDesk(config, sources, inspect)
+    : run(sources, config.steps, config.groups, config.target);
+  if (inspect) return result;
   check(
     new TextEncoder().encode(result.text).length <= limit,
     "输出超过 800 KB",
@@ -204,6 +218,10 @@ async function route(request, env) {
   )
     return reply({ error: "管理员密钥不正确或未设置" }, 401);
   const input = JSON.parse(await body(request));
+  if (pathname === "/api/discover") {
+    check(input.desk && !input.flow, "缺少订阅来源");
+    return reply(await compile(input, env, true));
+  }
   if (pathname === "/api/preview") return reply(await compile(input, env));
   if (pathname === "/api/draft" || pathname === "/api/save") {
     await db

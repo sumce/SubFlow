@@ -22,12 +22,125 @@
             />
           </svg>
           SubFlow</strong
-        ><button class="active" id="studio">工作流</button
+        ><button class="active" id="deskTab">我的订阅</button
+        ><button id="studio">高级工作流</button
         ><button id="home">快速转换</button><button id="manage">发布管理</button
         ><button id="auth">管理员密钥</button>
       </nav>
     </header>
-    <main id="editor">
+    <main id="desk">
+      <div class="bar deskHeader">
+        <div>
+          <h1 id="deskTitle">我的订阅</h1>
+          <small
+            >粘贴地址后自动获取节点。发布一次，之后由 Worker 定时更新。</small
+          >
+        </div>
+        <select id="dest" aria-label="输出格式"></select
+        ><button id="checkDesk">查看配置</button
+        ><button class="primary" id="publishDesk">发布订阅链接</button>
+      </div>
+      <div id="deskLink" hidden>
+        <span>已发布</span><input readonly id="deskUrl" /><button id="copyDesk">
+          复制链接
+        </button>
+      </div>
+      <div class="deskGrid">
+        <div>
+          <section>
+            <div class="row">
+              <h2>订阅来源</h2>
+              <button id="importDesk">从发布导入</button
+              ><button id="demoDesk">体验示例</button
+              ><button id="reloadDesk">刷新全部</button>
+            </div>
+            <div id="feeds"></div>
+            <div class="pasteRow">
+              <textarea
+                rows="1"
+                spellcheck="false"
+                id="paste"
+                placeholder="粘贴订阅 URL 或节点内容，每次添加一份"
+              ></textarea
+              ><button id="addFeed">添加</button>
+            </div>
+            <p id="fetchNote" role="status">
+              首次获取远程订阅时，会请你确认来源域名。
+            </p>
+          </section>
+          <section>
+            <div class="row">
+              <h2>节点</h2>
+              <small id="nodeTotal"></small
+              ><button id="enableAll">全部启用</button>
+            </div>
+            <div class="row">
+              <input
+                class="grow"
+                type="search"
+                id="lookup"
+                placeholder="搜索节点名、协议或地区"
+              /><select id="place" aria-label="地区"></select>
+            </div>
+            <div id="regionTags"></div>
+            <div id="pool"></div>
+            <div id="pages" class="bar"></div>
+          </section>
+        </div>
+        <div>
+          <section>
+            <div class="row">
+              <h2>节点筛选</h2>
+              <button id="newFilter">＋ 添加条件</button>
+            </div>
+            <div id="filters"></div>
+            <div class="presets">
+              <button id="noise">去掉到期、流量提示</button
+              ><button id="hk">只保留香港</button>
+            </div>
+          </section>
+          <section>
+            <div class="row">
+              <h2>代理策略组</h2>
+              <button id="newGroup">＋ 建组</button>
+            </div>
+            <div id="groupList"></div>
+            <div class="presets">
+              <button id="fast">全部自动测速</button
+              ><button id="chainDesk">选择代理链</button>
+            </div>
+          </section>
+          <section>
+            <div class="row">
+              <h2>域名分流</h2>
+              <button id="newRoute">＋ 添加规则</button>
+            </div>
+            <div id="routeList"></div>
+            <label>其他流量走<select id="fallbackDesk"></select></label
+            ><small>从上到下匹配。策略组和分流需要 Mihomo 格式。</small>
+          </section>
+        </div>
+      </div>
+    </main>
+    <dialog id="builder">
+      <form id="builderForm">
+        <h2 id="buildTitle"></h2>
+        <div id="buildFields"></div>
+        <div id="hits"></div>
+        <div class="row">
+          <button type="button" id="cancelBuild">取消</button
+          ><button class="primary" id="applyBuild">保存</button>
+        </div>
+      </form>
+    </dialog>
+    <dialog id="contents">
+      <div class="row">
+        <h2>配置预览</h2>
+        <button id="closeContents">关闭</button>
+      </div>
+      <textarea id="deskText" readonly rows="20"></textarea>
+    </dialog>
+    <main id="editor" hidden>
       <div class="bar">
         <div>
           <h1>工作流</h1>
