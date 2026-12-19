@@ -1,0 +1,15 @@
+{
+  "name": "subflow",
+  "main": "worker.js",
+  "compatibility_date": "2026-06-01",
+  "assets": { "directory": "./public" },
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "subflow",
+      "database_id": "00000000-0000-0000-0000-000000000000",
+    },
+  ],
+  "triggers": { "crons": ["17 */6 * * *"] },
+  "observability": { "enabled": false },
+}

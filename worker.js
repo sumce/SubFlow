@@ -1,0 +1,196 @@
+import { check, run } from "./engine.js";
+const limit = 800000;
+async function body(response) {
+  const reader = response.body?.getReader();
+  check(reader, "内容为空");
+  let size = 0,
+    text = "";
+  const decoder = new TextDecoder();
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) return text + decoder.decode();
+      size += value.length;
+      check(size <= limit, "内容超过 800 KB");
+      text += decoder.decode(value, { stream: true });
+    }
+  } finally {
+    await reader.cancel();
+  }
+}
+async function compile(config, env) {
+  check(
+    Array.isArray(config.sources) &&
+      config.sources.length <= 12 &&
+      config.steps.length <= 40 &&
+      config.groups.length <= 40,
+    "请检查流程规模",
+  );
+  const sources = [];
+  for (const value of config.sources) {
+    const s = value.trim();
+    if (/^https?:\/\/\S+$/i.test(s)) {
+      try {
+        const u = new URL(s);
+        check(
+          u.protocol === "https:" &&
+            !u.username &&
+            !u.password &&
+            !u.port &&
+            (env.ALLOWED_HOSTS || "")
+              .split(",")
+              .map((h) => h.trim())
+              .includes(u.hostname),
+          "host",
+        );
+        const response = await fetch(u, {
+          redirect: "error",
+          signal: AbortSignal.timeout(8000),
+        });
+        check(response.ok, "fetch");
+        sources.push(await body(response));
+      } catch {
+        throw new Error(
+          "来源 " +
+            (sources.length + 1) +
+            " 获取失败，请确认 HTTPS、域名白名单和上游状态",
+        );
+      }
+    } else sources.push(s);
+    check(sources.reduce((a, b) => a + b.length, 0) <= limit, "总内容过大");
+  }
+  const result = run(sources, config.steps, config.groups, config.target);
+  check(
+    new TextEncoder().encode(result.text).length <= limit,
+    "输出超过 800 KB",
+  );
+  return result;
+}
+const headers = {
+  "Cache-Control": "private, no-store",
+  "X-Content-Type-Options": "nosniff",
+  "Referrer-Policy": "no-referrer",
+};
+const reply = (data, status = 200) => Response.json(data, { status, headers });
+async function table(db) {
+  await db
+    .prepare(
+      "CREATE TABLE IF NOT EXISTS releases (token TEXT PRIMARY KEY, name TEXT, config TEXT, content TEXT, updated INTEGER, failed INTEGER DEFAULT 0)",
+    )
+    .run();
+}
+async function refresh(env, row) {
+  try {
+    const result = await compile(JSON.parse(row.config), env);
+    await env.DB.prepare(
+      "UPDATE releases SET content=?,updated=?,failed=0 WHERE token=? AND updated=?",
+    )
+      .bind(result.text, Date.now(), row.token, row.updated)
+      .run();
+  } catch {
+    await env.DB.prepare(
+      "UPDATE releases SET failed=1 WHERE token=? AND updated=?",
+    )
+      .bind(row.token, row.updated)
+      .run();
+    throw new Error("更新失败，已保留上次结果");
+  }
+}
+async function route(request, env) {
+  const { pathname } = new URL(request.url);
+  const db = env.DB;
+  if (request.method === "GET" && /^\/s\/[a-f0-9-]{36}$/.test(pathname)) {
+    const row = await db
+      .prepare("SELECT content FROM releases WHERE token=?")
+      .bind(pathname.slice(3))
+      .first();
+    return row
+      ? new Response(row.content, {
+          headers: { ...headers, "content-type": "text/plain;charset=utf-8" },
+        })
+      : reply({}, 404);
+  }
+  if (request.method !== "POST" || !pathname.startsWith("/api/"))
+    return reply({}, 404);
+  if (
+    !env.ADMIN_PASSWORD ||
+    request.headers.get("Authorization") !== "Bearer " + env.ADMIN_PASSWORD
+  )
+    return reply({ error: "管理员密钥不正确或未设置" }, 401);
+  const input = JSON.parse(await body(request));
+  if (pathname === "/api/preview") return reply(await compile(input, env));
+  await table(db);
+  if (pathname === "/api/publish") {
+    const { text } = await compile(input, env),
+      token = crypto.randomUUID();
+    await db
+      .prepare(
+        "INSERT INTO releases(token,name,config,content,updated) VALUES(?,?,?,?,?)",
+      )
+      .bind(
+        token,
+        String(input.name || input.target).slice(0, 80),
+        JSON.stringify(input),
+        text,
+        Date.now(),
+      )
+      .run();
+    return reply({ token });
+  }
+  if (pathname === "/api/list")
+    return reply(
+      (
+        await db
+          .prepare(
+            "SELECT name,token,updated,failed FROM releases ORDER BY updated DESC",
+          )
+          .all()
+      ).results,
+    );
+  if (pathname === "/api/delete") {
+    await db
+      .prepare("DELETE FROM releases WHERE token=?")
+      .bind(input.token)
+      .run();
+    return reply({});
+  }
+  const row = await db
+    .prepare("SELECT config,token,updated FROM releases WHERE token=?")
+    .bind(input.token)
+    .first();
+  if (!row) return reply({}, 404);
+  if (pathname === "/api/load") return reply(JSON.parse(row.config));
+  if (pathname === "/api/refresh") {
+    await refresh(env, row);
+    return reply({});
+  }
+  return reply({}, 404);
+}
+export default {
+  async fetch(request, env) {
+    try {
+      return await route(request, env);
+    } catch (e) {
+      return reply(
+        {
+          error: /^[\u4e00-\u9fff]/.test(e.message)
+            ? e.message
+            : "操作失败，请检查输入、配置或 D1 绑定",
+        },
+        400,
+      );
+    }
+  },
+  async scheduled(event, env) {
+    await table(env.DB);
+    const rows = await env.DB.prepare(
+      "SELECT config,token,updated FROM releases WHERE instr(config,?)>0 ORDER BY updated LIMIT 20",
+    )
+      .bind("https://")
+      .all();
+    for (const row of rows.results)
+      try {
+        await refresh(env, row);
+      } catch {}
+  },
+};

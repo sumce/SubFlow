@@ -1,0 +1,18 @@
+{
+  "name": "subflow",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "wrangler dev",
+    "test": "node --test",
+    "deploy": "wrangler deploy",
+    "check": "wrangler deploy --dry-run"
+  },
+  "dependencies": {
+    "yaml": "^2.9.1"
+  },
+  "devDependencies": {
+    "prettier": "^3.10.3",
+    "wrangler": "^4.176.0"
+  }
+}
