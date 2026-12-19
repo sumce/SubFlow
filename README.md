@@ -36,7 +36,7 @@ npm run dev
 
 1. 运行 `npx wrangler login` 和 `npx wrangler d1 create subflow`。把 wrangler.jsonc 中全零的 database_id 替换为新库 ID，保留 DB 绑定。表在首次管理操作时创建。
 2. 运行 `npm run deploy`，再用 `npx wrangler secret put ADMIN_PASSWORD` 交互输入独立的高强度随机十六进制密钥。未配置时管理接口拒绝请求。
-3. 如需远程源，使用 `npx wrangler secret put ALLOWED_HOSTS` 设置逗号分隔的小写域名，如 sub.example.org,feed.example.net。本地对应设置写入 .dev.vars。默认禁用远程获取，仅支持明确允许的 HTTPS 主机和默认端口，不跟随跳转。
+3. 未设置 ALLOWED_HOSTS 时，管理员首次运行或发布需在页面确认每个来源域名。授权仅保留在当前工作流，发布后随配置保存。若要固定域名范围，使用 `npx wrangler secret put ALLOWED_HOSTS` 设置逗号分隔的域名。设置后仅允许清单内的域名，页面无法追加。只支持 HTTPS 公网域名和默认端口，不跟随跳转。
 4. 在部署地址运行示例。真实订阅只交给自己控制的实例。不要将 .dev.vars、订阅地址、节点或生成内容提交到仓库。
 
 **隐私与限制** 管理页面静态资源公开，操作需要密钥。发布链接持有者可以读取输出中的全部节点凭据。D1 中保存来源、凭据、链接令牌和内容，未加应用层加密。请限制数据库和日志访问，避免记录请求路径。建议增加平台限流。单次最多 12 个来源、3000 个输入节点，请求与输出各限 800 KB。定时任务每 6 小时尝试刷新最多 20 条包含 HTTPS 地址的记录，受 Worker 运行预算约束。大规模部署尚未验证。
@@ -54,3 +54,5 @@ node scripts/smoke.js
 ```
 
 集成检查只访问本机，创建并撤销临时发布。测试使用虚构数据，不连接实际代理。
+
+可选变量 SELF_HOST 填写本站域名（不含协议和路径）。引用本站 /s/ 发布时直接读取对应快照。fixtures/demo.txt 只含虚构测试节点。

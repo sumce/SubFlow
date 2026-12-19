@@ -62,6 +62,7 @@ async function login() {
   if (v) key = v[0];
 }
 on("auth", login);
+let approved = new Set();
 async function api(action, data = {}) {
   if (!key) await login();
   if (!key) throw Error("操作已取消");
@@ -75,6 +76,21 @@ async function api(action, data = {}) {
   });
   if (res.status === 401) key = "";
   const v = await res.json();
+  if (v.approvalHost && ["preview", "publish"].includes(action)) {
+    const host = v.approvalHost;
+    if (
+      data.trustedHosts.includes(host) ||
+      !confirm(
+        "允许此工作流从以下域名获取订阅吗？\n\n" +
+          host +
+          "\n\n发布后，定时刷新也会访问该域名。仅确认你信任的来源。",
+      )
+    )
+      throw Error("未授权该域名，已停止获取");
+    approved.add(host);
+    data.trustedHosts.push(host);
+    return api(action, data);
+  }
   if (!res.ok) throw Error(v.error || "操作失败");
   return v;
 }
@@ -194,12 +210,14 @@ function group({ type = "chain", name = "", members = [] } = {}) {
   $("groups").append(row);
 }
 function load({
+  trustedHosts = [],
   sources = [""],
   steps = [{ op: "unique" }],
   groups = [],
   target = "mihomo",
 } = {}) {
   clear();
+  approved = new Set(trustedHosts);
   for (const id of ["sources", "steps", "groups"]) $(id).replaceChildren();
   $("advanced").open = false;
   sources.forEach(source);
@@ -253,10 +271,18 @@ function config() {
     [...$(id).children].map((r) =>
       [...r.querySelectorAll("select,input,textarea")].map((x) => x.value),
     );
+  const sources = rows("sources")
+    .map(([s]) => s)
+    .filter((s) => s.trim());
+  const hosts = new Set();
+  for (const s of sources)
+    if (/^https:\/\/\S+$/i.test(s.trim()))
+      try {
+        hosts.add(new URL(s.trim()).hostname);
+      } catch {}
   return {
-    sources: rows("sources")
-      .map(([s]) => s)
-      .filter((s) => s.trim()),
+    sources,
+    trustedHosts: [...approved].filter((h) => hosts.has(h)),
     steps: rows("steps").map(([op, value]) => ({ op, value })),
     groups: rows("groups").map(([type, name, text]) => ({
       type,

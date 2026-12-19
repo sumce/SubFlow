@@ -18,6 +18,106 @@ async function body(response) {
     await reader.cancel();
   }
 }
+class ApprovalRequired extends Error {
+  constructor(host, index) {
+    super(
+      "来源 " +
+        index +
+        " 尚未授权域名 " +
+        host +
+        "，请刷新页面后重新运行并确认域名",
+    );
+    this.host = host;
+  }
+}
+
+async function remote(source, index, config, env) {
+  const label = "来源 " + index + "：";
+  let url;
+  try {
+    url = new URL(source);
+  } catch {
+    throw Error(label + "订阅地址无效");
+  }
+  check(url.protocol === "https:", label + "只支持 HTTPS 地址");
+  check(
+    !url.username && !url.password && !url.port,
+    label + "不支持内嵌用户名、密码或非 443 端口",
+  );
+  const host = url.hostname;
+  check(
+    host.length <= 253 &&
+      /^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/.test(host) &&
+      !/(^|\.)(localhost|internal|local|invalid|onion|test|arpa|home|lan)$/.test(
+        host,
+      ),
+    label + "请使用公网域名",
+  );
+  const allowed = (env.ALLOWED_HOSTS || "")
+    .toLowerCase()
+    .split(",")
+    .map((x) => x.trim())
+    .filter(Boolean);
+  if (allowed.length)
+    check(
+      allowed.includes(host),
+      label + "域名不在管理员配置的 ALLOWED_HOSTS 中",
+    );
+  else if (
+    !Array.isArray(config.trustedHosts) ||
+    !config.trustedHosts.includes(host)
+  )
+    throw new ApprovalRequired(host, index);
+  // Cloudflare cannot reliably route a Worker fetch back to the same service.
+  if (env.SELF_HOST === host) {
+    check(
+      /^\/s\/[a-f0-9-]{36}$/.test(url.pathname),
+      label + "请使用本站已发布的订阅链接",
+    );
+    const row = await env.DB.prepare(
+      "SELECT content FROM releases WHERE token=?",
+    )
+      .bind(url.pathname.slice(3))
+      .first();
+    check(row, label + "本站订阅不存在或已撤销");
+    return row.content;
+  }
+  const signal = AbortSignal.timeout(8000);
+  let response;
+  try {
+    response = await fetch(url, { redirect: "manual", signal });
+  } catch {
+    throw Error(
+      label +
+        (signal.aborted
+          ? "上游请求超时（8 秒）"
+          : "无法连接上游，请检查域名和 TLS 证书"),
+    );
+  }
+  if (!response.ok) {
+    await response.body?.cancel();
+    throw Error(
+      label +
+        (response.status >= 300 && response.status < 400
+          ? "上游返回重定向，请填写最终 HTTPS 订阅地址"
+          : "上游返回 HTTP " + response.status),
+    );
+  }
+  try {
+    const text = await body(response);
+    check(text.trim(), "内容为空");
+    return text;
+  } catch (e) {
+    throw Error(
+      label +
+        (signal.aborted
+          ? "上游读取超时"
+          : ["内容为空", "内容超过 800 KB"].includes(e.message)
+            ? e.message
+            : "读取上游内容失败"),
+    );
+  }
+}
 async function compile(config, env) {
   check(
     Array.isArray(config.sources) &&
@@ -30,32 +130,7 @@ async function compile(config, env) {
   for (const value of config.sources) {
     const s = value.trim();
     if (/^https?:\/\/\S+$/i.test(s)) {
-      try {
-        const u = new URL(s);
-        check(
-          u.protocol === "https:" &&
-            !u.username &&
-            !u.password &&
-            !u.port &&
-            (env.ALLOWED_HOSTS || "")
-              .split(",")
-              .map((h) => h.trim())
-              .includes(u.hostname),
-          "host",
-        );
-        const response = await fetch(u, {
-          redirect: "error",
-          signal: AbortSignal.timeout(8000),
-        });
-        check(response.ok, "fetch");
-        sources.push(await body(response));
-      } catch {
-        throw new Error(
-          "来源 " +
-            (sources.length + 1) +
-            " 获取失败，请确认 HTTPS、域名白名单和上游状态",
-        );
-      }
+      sources.push(await remote(s, sources.length + 1, config, env));
     } else sources.push(s);
     check(sources.reduce((a, b) => a + b.length, 0) <= limit, "总内容过大");
   }
@@ -171,6 +246,8 @@ export default {
     try {
       return await route(request, env);
     } catch (e) {
+      if (e instanceof ApprovalRequired)
+        return reply({ error: e.message, approvalHost: e.host }, 400);
       return reply(
         {
           error: /^[\u4e00-\u9fff]/.test(e.message)
